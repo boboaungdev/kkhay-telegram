@@ -26,34 +26,71 @@ function normalizeInvoice(raw: unknown): InvoiceData {
       ? inv.paymentUrl
       : undefined;
   const checkoutUrl = hostedUrl || "https://kkhay.com/pay";
-  const amount = Number(inv.amount ?? inv.priceAmount ?? 0);
-  const currency = String(inv.currency ?? inv.priceCurrency ?? "USD").toUpperCase();
+  const amount = Number(inv.amount ?? inv.priceAmount ?? inv.price_amount ?? 0);
+  const currency = String(inv.currency ?? inv.priceCurrency ?? inv.price_currency ?? "USD").toUpperCase();
 
   return {
     ...inv,
-    id: String(inv.id || inv.invoiceId || ""),
+    id: String(inv.id || inv.invoiceId || inv.invoice_id || ""),
     gatewayId: inv.gatewayId || inv.gateway_id ? String(inv.gatewayId || inv.gateway_id) : undefined,
     gateway_id: inv.gateway_id || inv.gatewayId ? String(inv.gateway_id || inv.gatewayId) : undefined,
-    orderId: String(inv.orderId || inv.id || ""),
+    orderId: String(inv.orderId || inv.order_id || inv.id || inv.invoice_id || ""),
     amount,
     currency,
-    priceAmount: inv.priceAmount !== undefined ? Number(inv.priceAmount) : amount,
-    priceCurrency: inv.priceCurrency !== undefined ? String(inv.priceCurrency).toUpperCase() : currency,
-    payAmount: inv.payAmount !== undefined ? String(inv.payAmount) : undefined,
-    payToken: inv.payToken !== undefined ? String(inv.payToken) : undefined,
-    payNetwork: inv.payNetwork !== undefined ? String(inv.payNetwork) : undefined,
+    priceAmount:
+      inv.priceAmount !== undefined
+        ? Number(inv.priceAmount)
+        : inv.price_amount !== undefined
+        ? Number(inv.price_amount)
+        : amount,
+    priceCurrency:
+      inv.priceCurrency !== undefined
+        ? String(inv.priceCurrency).toUpperCase()
+        : inv.price_currency !== undefined
+        ? String(inv.price_currency).toUpperCase()
+        : currency,
+    payAmount:
+      inv.payAmount !== undefined
+        ? String(inv.payAmount)
+        : inv.pay_amount != null
+        ? String(inv.pay_amount)
+        : undefined,
+    payToken:
+      inv.payToken !== undefined
+        ? String(inv.payToken)
+        : inv.pay_token != null
+        ? String(inv.pay_token)
+        : undefined,
+    payNetwork:
+      inv.payNetwork !== undefined
+        ? String(inv.payNetwork)
+        : inv.pay_network != null
+        ? String(inv.pay_network)
+        : undefined,
     status: (inv.status as InvoiceStatus) || "WAITING",
     checkoutUrl,
     hostedUrl,
-    depositAddress: typeof inv.depositAddress === "string" ? inv.depositAddress : undefined,
+    depositAddress:
+      typeof inv.depositAddress === "string"
+        ? inv.depositAddress
+        : typeof inv.deposit_address === "string"
+        ? inv.deposit_address
+        : undefined,
     network:
       typeof inv.network === "string"
         ? inv.network
         : typeof inv.payNetwork === "string"
         ? inv.payNetwork
+        : typeof inv.pay_network === "string"
+        ? inv.pay_network
         : undefined,
     amountPaid: inv.amountPaid !== undefined ? Number(inv.amountPaid) : undefined,
-    txHash: typeof inv.txHash === "string" ? inv.txHash : undefined,
+    txHash:
+      typeof inv.txHash === "string"
+        ? inv.txHash
+        : typeof inv.tx_hash === "string"
+        ? inv.tx_hash
+        : undefined,
     createdAt: typeof inv.createdAt === "string" ? inv.createdAt : new Date().toISOString(),
     expiresAt: typeof inv.expiresAt === "string" ? inv.expiresAt : undefined,
     metadata:
@@ -61,6 +98,24 @@ function normalizeInvoice(raw: unknown): InvoiceData {
         ? (inv.metadata as Record<string, unknown>)
         : undefined,
   };
+}
+
+/**
+ * Structured API error returned by K Khay Gateway endpoints.
+ */
+export class KkhayApiError extends Error {
+  public readonly status: number;
+  public readonly code?: string;
+  public readonly retryAfter?: number;
+
+  constructor(status: number, message: string, code?: string, retryAfter?: number) {
+    super(`K Khay API error (${status}): ${message}`);
+    this.name = "KkhayApiError";
+    this.status = status;
+    this.code = code;
+    this.retryAfter = retryAfter;
+    Object.setPrototypeOf(this, KkhayApiError.prototype);
+  }
 }
 
 export class KkhayTelegram {
@@ -109,7 +164,7 @@ export class KkhayTelegram {
           Accept: "application/json",
           "Content-Type": "application/json",
           "x-api-key": this.apiKey,
-          "User-Agent": "@kkhay/telegram/1.0.4 (Node.js)",
+          "User-Agent": "@kkhay/telegram/1.0.5 (Node.js)",
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,
@@ -129,7 +184,18 @@ export class KkhayTelegram {
           (typeof data.error === "string" ? data.error : undefined) ||
           response.statusText ||
           "API Error";
-        throw new Error(`K Khay API error (${response.status}): ${errorMsg}`);
+        const errorCode = typeof data.code === "string" ? data.code : undefined;
+        let retryAfter: number | undefined;
+        if (response.status === 429) {
+          const headerVal = response.headers?.get?.("retry-after");
+          const parsedHeader = headerVal ? Number(headerVal) : NaN;
+          if (Number.isFinite(parsedHeader) && parsedHeader > 0) {
+            retryAfter = parsedHeader;
+          } else if (typeof data.retryAfter === "number" && data.retryAfter > 0) {
+            retryAfter = data.retryAfter;
+          }
+        }
+        throw new KkhayApiError(response.status, errorMsg, errorCode, retryAfter);
       }
 
       return data as T;
@@ -157,6 +223,8 @@ export class KkhayTelegram {
       payToken: input.payToken,
       title: input.title || `Invoice #${input.orderId || "Payment"}`,
       description: input.description,
+      customerName: input.customerName || input.customer?.name,
+      customerEmail: input.customerEmail || input.customer?.email,
       customer: input.customer,
       metadata: {
         source: "telegram",
@@ -165,7 +233,8 @@ export class KkhayTelegram {
       returnUrl: input.returnUrl || input.redirectUrl,
       redirectUrl: input.redirectUrl || input.returnUrl,
       cancelUrl: input.cancelUrl,
-      callbackUrl: input.callbackUrl,
+      ipnCallbackUrl: input.ipnCallbackUrl || input.callbackUrl,
+      callbackUrl: input.callbackUrl || input.ipnCallbackUrl,
     };
 
     const res = await this.request<Record<string, unknown>>("/v1/gateway/invoices", "POST", payload);
@@ -294,20 +363,21 @@ export class KkhayTelegram {
 
   /**
    * Verify cryptographic HMAC-SHA256 signature from webhook header.
+   * Fails closed if webhookSecret is not configured.
    */
   public verifyWebhookSignature(rawBody: string | Buffer, signature: string): boolean {
-    if (!this.webhookSecret) {
+    if (!this.webhookSecret || !this.webhookSecret.trim()) {
       throw new Error("Cannot verify webhook signature: webhookSecret is not configured.");
     }
-    if (!signature) {
+    if (!signature || !signature.trim()) {
       return false;
     }
 
     const payload = typeof rawBody === "string" ? rawBody : rawBody.toString("utf-8");
-    const computed = createHmac("sha256", this.webhookSecret).update(payload).digest("hex");
+    const computed = createHmac("sha256", this.webhookSecret).update(payload).digest("hex").toLowerCase();
 
-    const sigBuf = Buffer.from(signature.trim(), "hex");
-    const compBuf = Buffer.from(computed, "hex");
+    const sigBuf = Buffer.from(signature.trim().toLowerCase(), "utf8");
+    const compBuf = Buffer.from(computed, "utf8");
 
     if (sigBuf.length !== compBuf.length) {
       return false;
@@ -318,18 +388,29 @@ export class KkhayTelegram {
 
   /**
    * Parse and validate webhook payload.
+   * Fails closed: always requires webhookSecret and a valid x-kkhay-signature header.
    */
   public parseWebhookEvent(rawBody: string | Buffer, signature?: string): WebhookEvent {
-    if (this.webhookSecret) {
-      if (!signature) {
-        throw new Error("Missing x-kkhay-signature header.");
-      }
-      if (!this.verifyWebhookSignature(rawBody, signature)) {
-        throw new Error("Invalid x-kkhay-signature HMAC verification failed.");
-      }
+    if (!this.webhookSecret || !this.webhookSecret.trim()) {
+      throw new Error("Cannot process webhook event: webhookSecret is not configured.");
+    }
+    if (!signature || !signature.trim()) {
+      throw new Error("Missing x-kkhay-signature header.");
+    }
+    if (!this.verifyWebhookSignature(rawBody, signature)) {
+      throw new Error("Invalid x-kkhay-signature HMAC verification failed.");
     }
 
     const bodyStr = typeof rawBody === "string" ? rawBody : rawBody.toString("utf-8");
-    return JSON.parse(bodyStr) as WebhookEvent;
+    const parsed = JSON.parse(bodyStr) as Record<string, unknown>;
+    const normalizedData = normalizeInvoice(
+      parsed.data && typeof parsed.data === "object" ? parsed.data : parsed
+    );
+
+    return {
+      ...parsed,
+      event: String(parsed.event ?? ""),
+      data: normalizedData,
+    } as WebhookEvent;
   }
 }

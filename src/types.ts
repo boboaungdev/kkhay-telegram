@@ -133,6 +133,16 @@ export interface CreateInvoiceInput {
   customer?: CustomerDetails;
 
   /**
+   * Top-level customer full name.
+   */
+  customerName?: string;
+
+  /**
+   * Top-level customer email address.
+   */
+  customerEmail?: string;
+
+  /**
    * Custom key-value metadata to attach to invoice.
    */
   metadata?: Record<string, unknown>;
@@ -153,7 +163,12 @@ export interface CreateInvoiceInput {
   cancelUrl?: string;
 
   /**
-   * Webhook URL to receive IPN notifications.
+   * Webhook URL to receive IPN notifications (preferred field name).
+   */
+  ipnCallbackUrl?: string;
+
+  /**
+   * Webhook URL alias to receive IPN notifications.
    */
   callbackUrl?: string;
 }
@@ -258,6 +273,11 @@ export interface FormattedMessageResult {
 
 export interface WebhookEvent<T = Record<string, unknown>> {
   event:
+    | "payment.paid"
+    | "payment.finished"
+    | "payment.confirming"
+    | "payment.failed"
+    | "invoice.canceled"
     | "invoice.paid"
     | "invoice.completed"
     | "invoice.partial"
@@ -265,11 +285,22 @@ export interface WebhookEvent<T = Record<string, unknown>> {
     | "invoice.cancelled"
     | string;
   data: InvoiceData & T;
+  invoice_id?: string;
+  order_id?: string | null;
+  price_amount?: number;
+  price_currency?: string;
+  pay_amount?: string | null;
+  pay_token?: string | null;
+  pay_network?: string | null;
+  tx_hash?: string | null;
+  status?: string;
   timestamp?: number | string;
 }
 
 export interface WebhookHandlerCallbacks {
   onPaid?: (event: WebhookEvent) => Promise<void> | void;
+  onConfirming?: (event: WebhookEvent) => Promise<void> | void;
+  onFailed?: (event: WebhookEvent) => Promise<void> | void;
   onPartial?: (event: WebhookEvent) => Promise<void> | void;
   onExpired?: (event: WebhookEvent) => Promise<void> | void;
   onCancelled?: (event: WebhookEvent) => Promise<void> | void;

@@ -140,24 +140,26 @@ app.listen(3000, () => console.log("Webhook listener running on port 3000"));
 
 ---
 
+* **webhookSecret (Required for webhooks)**: `parseWebhookEvent()` and `KkhayWebhookHandler` fail closed and reject requests unless `webhookSecret` is configured and `x-kkhay-signature` matches via constant-time HMAC-SHA256 verification.
+
 ## 🌐 Supported Cryptocurrencies & Networks
 
-Supports 190+ blockchain networks and 500+ cryptocurrencies:
+Default example network/token: **`base` / `USDC`**. EVM chains (185+) support native coins + ERC-20/BEP-20 tokens (`USDC`, `USDT`, etc.). Non-EVM chains (**Solana, TON, Tron, Bitcoin, XRPL, Dogecoin, Litecoin, Bitcoin Cash**) currently support **native coins only** (`SOL`, `TON`, `TRX`, `BTC`, `XRP`, `DOGE`, `LTC`, `BCH`).
 
 | Ecosystem | Networks | Supported Assets |
 | :--- | :--- | :--- |
+| **Base (Default)** | Base Mainnet, Base Sepolia | USDC, ETH, and Base tokens |
 | **BNB Smart Chain** | BSC Mainnet, BSC Testnet | USDT, USDC, BNB, and BEP-20 tokens |
 | **Polygon** | Polygon PoS, Amoy Testnet | USDT, USDC, POL, and ERC-20 tokens |
 | **Arbitrum** | Arbitrum One, Nova, Sepolia | USDT, USDC, ETH, ARB |
-| **Base** | Base Mainnet, Base Sepolia | USDC, ETH, and Base tokens |
 | **Ethereum** | Ethereum Mainnet, Sepolia | USDT, USDC, ETH, and ERC-20 tokens |
-| **Solana** | Solana Mainnet, Devnet | SOL, USDT, USDC, and SPL tokens |
-| **TON** | TON Mainnet, Testnet | TON, USDT, and Jettons |
-| **Tron** | Tron Mainnet, Shasta | TRX, USDT (TRC-20), USDC |
-| **Bitcoin** | Bitcoin Mainnet, Testnet | BTC |
-| **XRPL** | XRP Ledger Mainnet, Testnet | XRP |
-| **Dogecoin** | Dogecoin Mainnet | DOGE |
-| **Litecoin** | Litecoin Mainnet | LTC |
+| **Solana** | Solana Mainnet, Devnet | SOL (native only) |
+| **TON** | TON Mainnet, Testnet | TON (native only) |
+| **Tron** | Tron Mainnet, Shasta | TRX (native only) |
+| **Bitcoin** | Bitcoin Mainnet, Testnet | BTC (native only) |
+| **XRPL** | XRP Ledger Mainnet, Testnet | XRP (native only) |
+| **Dogecoin** | Dogecoin Mainnet | DOGE (native only) |
+| **Litecoin** | Litecoin Mainnet | LTC (native only) |
 
 ---
 
@@ -169,7 +171,7 @@ Supports 190+ blockchain networks and 500+ cryptocurrencies:
 | :--- | :--- | :--- | :--- |
 | `apiKey` | `string` | **Required** | Your K Khay Gateway API Key. |
 | `baseUrl` | `string` | `https://api.kkhay.com` | Base Gateway API URL. |
-| `webhookSecret` | `string` | `undefined` | Secret key used for HMAC-SHA256 signature verification. |
+| `webhookSecret` | `string` | `undefined` | Required for webhook verification (`parseWebhookEvent` / `KkhayWebhookHandler` fail closed if omitted). |
 | `defaultCurrency` | `string` | `USD` | Default 3-letter currency code for invoices. |
 | `timeout` | `number` | `15000` | HTTP request timeout in milliseconds. |
 

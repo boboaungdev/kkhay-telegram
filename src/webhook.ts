@@ -32,10 +32,26 @@ export class KkhayWebhookHandler {
     }
 
     switch (event.event) {
+      case "payment.paid":
+      case "payment.finished":
       case "invoice.paid":
       case "invoice.completed":
         if (this.callbacks.onPaid) {
           await this.callbacks.onPaid(event);
+        }
+        break;
+
+      case "payment.confirming":
+        if (this.callbacks.onConfirming) {
+          await this.callbacks.onConfirming(event);
+        }
+        break;
+
+      case "payment.failed":
+        if (this.callbacks.onFailed) {
+          await this.callbacks.onFailed(event);
+        } else if (event.status === "EXPIRED" && this.callbacks.onExpired) {
+          await this.callbacks.onExpired(event);
         }
         break;
 
@@ -51,6 +67,7 @@ export class KkhayWebhookHandler {
         }
         break;
 
+      case "invoice.canceled":
       case "invoice.cancelled":
         if (this.callbacks.onCancelled) {
           await this.callbacks.onCancelled(event);

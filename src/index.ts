@@ -3,7 +3,7 @@
  * @license MIT
  */
 
-export { KkhayTelegram } from "./client.js";
+export { KkhayTelegram, KkhayApiError } from "./client.js";
 export { KkhayWebhookHandler } from "./webhook.js";
 export { kkhayPlugin, sendKkhayInvoice } from "./adapters/grammy.js";
 

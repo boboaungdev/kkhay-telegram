@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createHmac } from "node:crypto";
-import { KkhayTelegram, KkhayWebhookHandler } from "../src/index.js";
+import { KkhayTelegram, KkhayApiError, KkhayWebhookHandler } from "../src/index.js";
 import type { InvoiceData } from "../src/types.js";
 
 describe("KkhayTelegram Client", () => {
@@ -118,8 +118,11 @@ describe("KkhayTelegram Client", () => {
     const invoice = await client.createInvoice({
       amount: 50.0,
       currency: "USD",
-      payNetwork: "solana",
+      payNetwork: "base",
       payToken: "USDC",
+      customerName: "Alice",
+      customerEmail: "alice@example.com",
+      callbackUrl: "https://example.com/webhook",
     });
 
     expect(mockFetch).toHaveBeenCalledTimes(1);
@@ -130,12 +133,15 @@ describe("KkhayTelegram Client", () => {
       Accept: "application/json",
       "Content-Type": "application/json",
       "x-api-key": dummyApiKey,
-      "User-Agent": "@kkhay/telegram/1.0.4 (Node.js)",
+      "User-Agent": "@kkhay/telegram/1.0.5 (Node.js)",
     });
 
     const body = JSON.parse(String(options.body)) as Record<string, unknown>;
-    expect(body.payNetwork).toBe("solana");
+    expect(body.payNetwork).toBe("base");
     expect(body.payToken).toBe("USDC");
+    expect(body.customerName).toBe("Alice");
+    expect(body.customerEmail).toBe("alice@example.com");
+    expect(body.ipnCallbackUrl).toBe("https://example.com/webhook");
 
     expect(invoice.id).toBe("inv_gateway_1");
     expect(invoice.gatewayId).toBe("gw_123");
@@ -231,5 +237,86 @@ describe("KkhayTelegram Client", () => {
     const res = await handler.handle(payload, sig);
     expect(res.status).toBe("ok");
     expect(paidTriggered).toBe(true);
+  });
+
+  it("should fail closed when webhookSecret is missing", () => {
+    const client = new KkhayTelegram({ apiKey: dummyApiKey });
+    const payload = JSON.stringify({ event: "payment.paid", invoice_id: "inv_1" });
+    expect(() => client.parseWebhookEvent(payload)).toThrow(/webhookSecret/);
+    expect(() => client.verifyWebhookSignature(payload, "abc")).toThrow(/webhookSecret/);
+  });
+
+  it("should accept uppercase hex signatures and reject non-hex signatures", () => {
+    const client = new KkhayTelegram({ apiKey: dummyApiKey, webhookSecret: dummySecret });
+    const payload = JSON.stringify({ event: "payment.paid", invoice_id: "inv_2" });
+    const sig = createHmac("sha256", dummySecret).update(payload).digest("hex");
+    expect(client.verifyWebhookSignature(payload, sig.toUpperCase())).toBe(true);
+    expect(client.verifyWebhookSignature(payload, "zzzz")).toBe(false);
+    expect(() => client.parseWebhookEvent(payload, "")).toThrow(/Missing/);
+  });
+
+  it("should dispatch flat payment.paid / payment.finished / confirming / failed / canceled events", async () => {
+    const client = new KkhayTelegram({ apiKey: dummyApiKey, webhookSecret: dummySecret });
+    const seen: string[] = [];
+    const handler = new KkhayWebhookHandler(client, {
+      onPaid: (e) => {
+        seen.push(`paid:${e.data.id}:${e.data.orderId}`);
+      },
+      onConfirming: (e) => {
+        seen.push(`confirming:${e.data.id}`);
+      },
+      onFailed: (e) => {
+        seen.push(`failed:${e.data.id}`);
+      },
+      onCancelled: (e) => {
+        seen.push(`canceled:${e.data.id}`);
+      },
+    });
+
+    const events = [
+      { event: "payment.paid", invoice_id: "inv_p1", order_id: "ORD-1", price_amount: 50, price_currency: "USD", status: "PAID" },
+      { event: "payment.finished", invoice_id: "inv_p2", order_id: "ORD-2", price_amount: 25, price_currency: "USD", status: "PAID" },
+      { event: "payment.confirming", invoice_id: "inv_p3", order_id: "ORD-3", status: "CONFIRMING" },
+      { event: "payment.failed", invoice_id: "inv_p4", order_id: "ORD-4", status: "EXPIRED" },
+      { event: "invoice.canceled", invoice_id: "inv_p5", order_id: "ORD-5", status: "CANCELED" },
+    ];
+
+    for (const evt of events) {
+      const raw = JSON.stringify(evt);
+      const sig = createHmac("sha256", dummySecret).update(raw).digest("hex");
+      const res = await handler.handle(raw, sig);
+      expect(res.status).toBe("ok");
+    }
+
+    expect(seen).toEqual([
+      "paid:inv_p1:ORD-1",
+      "paid:inv_p2:ORD-2",
+      "confirming:inv_p3",
+      "failed:inv_p4",
+      "canceled:inv_p5",
+    ]);
+  });
+
+  it("should throw KkhayApiError with retryAfter on HTTP 429", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      statusText: "Too Many Requests",
+      headers: new Headers({ "retry-after": "15" }),
+      text: async () => JSON.stringify({ error: "Too Many Requests", message: "Slow down", retryAfter: 15 }),
+    });
+    global.fetch = mockFetch as unknown as typeof fetch;
+
+    const client = new KkhayTelegram({ apiKey: dummyApiKey });
+    await expect(client.getInvoice("inv_rate")).rejects.toMatchObject({
+      name: "KkhayApiError",
+      status: 429,
+      retryAfter: 15,
+    });
+    try {
+      await client.getInvoice("inv_rate");
+    } catch (err) {
+      expect(err).toBeInstanceOf(KkhayApiError);
+    }
   });
 });
